@@ -2,7 +2,6 @@
 // Ported from anthropics/claude-desktop-buddy (MIT), src/main.cpp.
 #include "app.h"
 #include <LittleFS.h>
-#include <esp_mac.h>
 #include <stdarg.h>
 #include "board.h"
 #include "version.h"
@@ -32,7 +31,6 @@ static const uint8_t  SPECIES_GIF    = 0xFF;
 
 static TamaState tama;
 static OneKey    key;
-static char      btName[16] = "Claude";
 static bool      btOk = false;
 
 bool buddyMode = true;       // false = GIF character. xfer.h flips these.
@@ -266,7 +264,7 @@ static void drawHome() {
   if (!tama.connected) {
     bool linked = bleConnected();
     line(linked ? OK_GREEN : HOT, linked ? "Linked, waiting" : "No Claude yet");
-    line(p.text, "%s", btName);
+    line(p.text, "%s", bleName());
     penY += 4;
     if (!btOk) { line(HOT, "Bluetooth failed"); return; }
     if (!linked) {
@@ -350,7 +348,7 @@ static void drawDevice() {
   const Palette& p = characterPalette();
   title("Device");
   uint32_t up = millis() / 1000;
-  line(p.text, "%s", btName);
+  line(p.text, "%s", bleName());
   line(p.textDim, "fw     %s", BUDDY_VERSION);
   line(p.textDim, "chip   %s", ESP.getChipModel());
   line(p.textDim, "temp   %d C", (int)temperatureRead());
@@ -576,6 +574,10 @@ bool testCommand(JsonDocument& doc) {
   const char* c = doc["cmd"];
   if (!c) return false;
   if (!strcmp(c, "btn")) { key.virtualPress(doc["ms"] | 100); return true; }
+  if (!strcmp(c, "drop_id")) {         // look like a 0.1.0 stick: bonds, no stored address
+    _prefs.begin("ble_id", false); _prefs.clear(); _prefs.end();
+    ESP.restart();
+  }
   if (!strcmp(c, "usb_only")) { testUsbOnly = true; return true; }
   if (!strcmp(c, "set_rot")) { settings().rot = doc["rot"] | 1; return true; }
   if (!strcmp(c, "demo")) { dataSetDemo(doc["on"] | false); return true; }
@@ -626,10 +628,7 @@ void appSetup() {
   gifAvailable = characterLoaded();
   buddyMode = !(gifAvailable && speciesIdxLoad() == SPECIES_GIF);
 
-  uint8_t mac[6] = {0};
-  esp_read_mac(mac, ESP_MAC_BT);
-  snprintf(btName, sizeof(btName), "Claude-%02X%02X", mac[4], mac[5]);
-  btOk = bleInit(btName);
+  btOk = bleInit();
 
   delay(800);
   syncLayout(true);
@@ -639,6 +638,7 @@ void appSetup() {
 
 void appLoop() {
   uint32_t now = millis();
+  blePoll();
   dataPoll(&tama);
   trackPrompt(now);
   if (statsPollLevelUp()) playOnce(P_CELEBRATE, 3000);

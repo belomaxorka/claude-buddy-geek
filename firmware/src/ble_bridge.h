@@ -14,7 +14,10 @@
 // same _applyJson path that USB/BT-Classic use. Replies (acks, status
 // snapshots) are written via bleWrite() and chunked to the negotiated MTU.
 
-bool bleInit(const char* deviceName);
+bool bleInit();
+// "Claude-XXXX". Changes when all bonds are gone, see loadIdentity().
+const char* bleName();
+void blePoll();          // call from the main loop
 bool bleConnected();
 // True once LE Secure Connections bonding has completed for the current
 // link. The NUS characteristics are encrypted-only, so in practice this

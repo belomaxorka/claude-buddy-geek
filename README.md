@@ -33,6 +33,10 @@ the board and press the button.
    esptool --chip esp32c6 write-flash 0x0 claude-buddy-geek-<version>.bin
    ```
 
+If you erased the board, it comes back with a new `Claude-XXXX` name: choose
+**Forget** in the Claude app and connect to the new one. The old entry in the
+Windows Bluetooth settings can be removed.
+
 If the board does not connect, unplug it, hold BOOT and plug it in again.
 This image resets settings and pairing. To update without losing them, flash
 only `firmware.bin` at `0x10000`.

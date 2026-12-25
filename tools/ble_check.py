@@ -75,22 +75,24 @@ async def talk(dev, tag):
             check("%s: %s reaches the PC" % (tag, want), got == [{"cmd": "permission", "id": pid, "decision": want}], got)
 
 
-async def main():
-    dev = await BleakScanner.find_device_by_filter(lambda d, a: (a.local_name or "").startswith("Claude"), timeout=15)
-    check("board is advertising", dev is not None)
-    if not dev:
-        return
+async def find():
+    return await BleakScanner.find_device_by_filter(lambda d, a: (a.local_name or "").startswith("Claude"), timeout=15)
+
+
+async def win(dev):
+    return await BluetoothLEDevice.from_bluetooth_address_async(int(dev.address.replace(":", ""), 16))
+
+
+async def pair(dev, tag):
     async with BleakClient(dev, timeout=20) as c:
         try:
             await c.start_notify(TX, lambda *_: None)
-            check("unpaired subscribe is refused", False)
+            check(tag + ": unpaired subscribe is refused", False)
         except Exception as e:
-            check("unpaired subscribe is refused", "Authentication" in str(e), e)
-    ble = await BluetoothLEDevice.from_bluetooth_address_async(int(dev.address.replace(":", ""), 16))
-    pairing = ble.device_information.pairing
+            check(tag + ": unpaired subscribe is refused", "Authentication" in str(e), e)
+    pairing = (await win(dev)).device_information.pairing
     if pairing.is_paired:
-        print("already paired, stopping so a real pairing is not removed")
-        return
+        sys.exit("already paired, stopping so a real pairing is not removed")
 
     def on_request(_, args):
         d = args.get_deferral()
@@ -100,20 +102,49 @@ async def main():
             d.complete()
 
     token = pairing.custom.add_pairing_requested(on_request)
+    r = await pairing.custom.pair_with_protection_level_async(
+        DevicePairingKinds.PROVIDE_PIN, DevicePairingProtectionLevel.ENCRYPTION_AND_AUTHENTICATION)
+    pairing.custom.remove_pairing_requested(token)
+    check(tag + ": pairing with the passkey", r.status in (0, 3), r.status)
+    if r.status in (0, 3):
+        gone = asyncio.Event()
+        async with BleakClient(dev, timeout=20, disconnected_callback=lambda _: gone.set()) as c:
+            await c.write_gatt_char(RX, b'{"cmd":"status"}\n', response=True)
+            try:
+                await asyncio.wait_for(gone.wait(), 8)
+            except asyncio.TimeoutError:
+                pass
+        check(tag + ": link is renewed once after pairing", gone.is_set())
+        await asyncio.sleep(2)
+    return r.status in (0, 3)
+
+
+async def main():
+    paired = []
     try:
-        r = await pairing.custom.pair_with_protection_level_async(
-            DevicePairingKinds.PROVIDE_PIN, DevicePairingProtectionLevel.ENCRYPTION_AND_AUTHENTICATION)
-        check("pairing with the passkey", r.status in (0, 3), r.status)
-        if r.status in (0, 3):
-            await talk(dev, "first")
-            await asyncio.sleep(2)
-            await talk(dev, "reconnect")
+        dev = await find()
+        check("board is advertising", dev is not None)
+        if not dev or not await pair(dev, "first"):
+            return
+        paired.append(dev)
+        await talk(dev, "first")
+        await asyncio.sleep(2)
+        await talk(dev, "reconnect")
+        # The stick loses its keys while Windows keeps its own.
+        async with BleakClient(dev, timeout=20) as c:
+            await c.write_gatt_char(RX, b'{"cmd":"unpair"}\n', response=True)
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(3)
+        again = await find()
+        check("lost keys: stick returns as a new device", again is not None and again.address != dev.address,
+              again and (dev.name, again.name))
+        if again and await pair(again, "lost keys"):
+            paired.append(again)
+            await talk(again, "lost keys")
     finally:
-        pairing.custom.remove_pairing_requested(token)
-        ble = await BluetoothLEDevice.from_bluetooth_address_async(int(dev.address.replace(":", ""), 16))
-        u = await ble.device_information.pairing.unpair_async()
-        print("test pairing removed:", u.status)
-        ble.close()
+        for d in paired:
+            u = await (await win(d)).device_information.pairing.unpair_async()
+            print("test pairing removed:", u.status)
 
 
 asyncio.run(main())

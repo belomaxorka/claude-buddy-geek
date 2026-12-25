@@ -1,5 +1,7 @@
 #include "ble_bridge.h"
 #include <Arduino.h>
+#include <Preferences.h>
+#include <esp_mac.h>
 #include <string.h>
 #include <esp_random.h>
 #include <esp32-hal-alloc-ble-mem.h>    // keep the core from releasing BT memory
@@ -37,11 +39,15 @@ static uint8_t           ownAddr = BLE_OWN_ADDR_PUBLIC;
 static uint16_t          txHandle = 0;
 static volatile uint16_t conn = BLE_HS_CONN_HANDLE_NONE;
 static volatile bool     secure = false;
-static volatile bool     synced = false;
 static volatile bool     advertising = false;
+static volatile bool     renewOnDisconnect = false;
+static volatile bool     freshPairing = false;
+static volatile uint32_t freshRxAt = 0;        // first data after a new pairing
+static ble_addr_t        identity;             // our static random address
 static volatile uint32_t passkey = 0;
 
 static void rxPush(const uint8_t* p, size_t n) {
+  if (freshPairing && !freshRxAt) freshRxAt = millis() | 1;
   for (size_t i = 0; i < n; i++) {
     size_t next = (rxHead + 1) % RX_CAP;
     if (next == rxTail) return;   // full: drop, the JSON parser rejects the line
@@ -74,6 +80,51 @@ static void defineService() {
   svcs[0].characteristics = chrs;
 }
 
+// --- Who we are on the air -------------------------------------------------
+// A PC that still holds a key for our address never asks for a passkey again:
+// it retries the old key, we don't have it, the link drops, forever. "Forget"
+// in the Claude app does not remove the Windows pairing either. So whenever our
+// keys are gone (erased flash, "forget pairing"), show up as a new device: new
+// address, new name. While we do have keys, the address never changes.
+static void setName(uint8_t a, uint8_t b) {
+  snprintf(devName, sizeof(devName), "Claude-%02X%02X", a, b);
+  ble_svc_gap_device_name_set(devName);
+}
+
+static void useIdentity() {
+  ownAddr = BLE_OWN_ADDR_RANDOM;
+  ble_hs_id_set_rnd(identity.val);
+  setName(identity.val[1], identity.val[0]);
+}
+
+static void newIdentity() {
+  if (ble_hs_id_gen_rnd(0, &identity) != 0) return;
+  Preferences p;
+  p.begin("ble_id", false);
+  p.putBytes("addr", identity.val, sizeof(identity.val));
+  p.end();
+  useIdentity();
+  Serial.printf("[ble] new identity %s\n", devName);
+}
+
+static void loadIdentity() {
+  Preferences p;
+  p.begin("ble_id", true);
+  bool have = p.getBytes("addr", identity.val, sizeof(identity.val)) == sizeof(identity.val);
+  p.end();
+  identity.type = BLE_ADDR_RANDOM;
+  if (have) { useIdentity(); return; }
+
+  int bonds = 0;
+  ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &bonds);
+  if (!bonds) { newIdentity(); return; }
+  // Paired by 0.1.0, which used the factory address: keep that pairing alive.
+  uint8_t mac[6] = {0};
+  esp_read_mac(mac, ESP_MAC_BT);
+  ownAddr = BLE_OWN_ADDR_PUBLIC;
+  setName(mac[4], mac[5]);
+}
+
 static int onGap(struct ble_gap_event* ev, void*);
 
 static bool advertise() {
@@ -89,6 +140,7 @@ static bool advertise() {
   ap.itvl_max = BLE_GAP_ADV_ITVL_MS(150);
   ble_gap_ext_adv_stop(0);
   int rc = ble_gap_ext_adv_configure(0, &ap, nullptr, onGap, nullptr);
+  if (!rc && ownAddr == BLE_OWN_ADDR_RANDOM) rc = ble_gap_ext_adv_set_addr(0, &identity);
 
   struct ble_hs_adv_fields f = {};
   f.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
@@ -131,7 +183,10 @@ static int onGap(struct ble_gap_event* ev, void*) {
       conn = BLE_HS_CONN_HANDLE_NONE;
       secure = false;
       passkey = 0;
+      freshPairing = false;
+      freshRxAt = 0;
       Serial.printf("[ble] disconnected (0x%x)\n", ev->disconnect.reason);
+      if (renewOnDisconnect) { renewOnDisconnect = false; newIdentity(); }
       advertise();
       return 0;
 
@@ -150,6 +205,7 @@ static int onGap(struct ble_gap_event* ev, void*) {
     }
 
     case BLE_GAP_EVENT_ENC_CHANGE:
+      freshPairing = passkey != 0 && ev->enc_change.status == 0;
       passkey = 0;
       secure = ev->enc_change.status == 0 &&
                ble_gap_conn_find(ev->enc_change.conn_handle, &d) == 0 &&
@@ -176,19 +232,30 @@ static int onGap(struct ble_gap_event* ev, void*) {
 
 static void onSync() {
   ble_hs_util_ensure_addr(0);
-  ble_hs_id_infer_auto(0, &ownAddr);
-  synced = true;
+  loadIdentity();
   advertise();
 }
-static void onReset(int reason) { synced = false; Serial.printf("[ble] host reset %d\n", reason); }
+static void onReset(int reason) { Serial.printf("[ble] host reset %d\n", reason); }
 
 static void hostTask(void*) {
   nimble_port_run();
   nimble_port_freertos_deinit();
 }
 
-bool bleInit(const char* deviceName) {
-  strncpy(devName, deviceName, sizeof(devName) - 1);
+// On Windows the Claude app never sees our replies in the very connection the
+// passkey was typed in: it stays "Connected", "No response". Any later
+// connection works. So once the app has started talking after a new pairing,
+// hang up once; it reconnects by itself within seconds, without a passkey.
+void blePoll() {
+  if (!freshPairing || !freshRxAt || millis() - freshRxAt < 2500) return;
+  freshPairing = false;
+  Serial.println("[ble] paired, renewing the link");
+  ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+}
+
+const char* bleName() { return devName; }
+
+bool bleInit() {
   esp_err_t err = nimble_port_init();
   if (err != ESP_OK) { Serial.printf("[ble] init failed: %s\n", esp_err_to_name(err)); return false; }
 
@@ -201,7 +268,9 @@ bool bleInit(const char* deviceName) {
   ble_hs_cfg.sm_mitm = 1;
   ble_hs_cfg.sm_sc = 1;
   ble_hs_cfg.sm_sc_only = 1;
-  ble_hs_cfg.sm_our_key_dist   = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  // No identity key from us: our address is static, and Windows refuses to pair
+  // a new address that brings the identity key of a device it already knows.
+  ble_hs_cfg.sm_our_key_dist   = BLE_SM_PAIR_KEY_DIST_ENC;
   ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
 
   ble_svc_gap_init();
@@ -209,7 +278,6 @@ bool bleInit(const char* deviceName) {
   defineService();
   int rc = ble_gatts_count_cfg(svcs);
   if (!rc) rc = ble_gatts_add_svcs(svcs);
-  if (!rc) rc = ble_svc_gap_device_name_set(devName);
   if (rc) { Serial.printf("[ble] service failed: %d\n", rc); return false; }
   ble_att_set_preferred_mtu(256);
   ble_store_config_init();
@@ -226,6 +294,11 @@ uint32_t blePasskey() { return passkey; }
 
 void bleClearBonds() {
   int rc = ble_store_clear();
+  Preferences p;
+  p.begin("ble_id", false);
+  p.remove("addr");
+  p.end();
+  renewOnDisconnect = true;      // or on the next boot, whichever comes first
   Serial.printf("[ble] bonds cleared (%d)\n", rc);
 }
 
