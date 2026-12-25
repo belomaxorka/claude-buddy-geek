@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Buddy для ESP32-C6-GEEK</title>
+<meta name="description" content="USB-донгл, который показывает, чем занят Claude на компьютере, и позволяет отвечать на его запросы разрешений одной кнопкой.">
+<meta property="og:title" content="Claude Buddy для ESP32-C6-GEEK">
+<meta property="og:description" content="USB-донгл, который показывает, чем занят Claude на компьютере, и позволяет отвечать на его запросы разрешений одной кнопкой.">
+<meta property="og:image" content="https://belomaxorka.github.io/claude-buddy-geek/img/04_prompt.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<script type="module" src="version.js"></script>
+</head>
+<body>
+<nav><a href="https://github.com/belomaxorka/claude-buddy-geek">GitHub</a><a href="./" hreflang="en" lang="en">English</a></nav>
+<h1>Claude Buddy для ESP32-C6-GEEK</h1>
+<p>USB-донгл, который показывает, чем занят Claude на компьютере, и позволяет отвечать на его запросы разрешений одной кнопкой.</p>
+<div class="shots">
+<figure><img src="img/04_prompt.png" width="720" height="405" alt="На донгле запрос Bash: git push origin main, коротко — да, удержать — нет"><figcaption>Claude спрашивает: коротко нажать — разрешить, удержать — отказать.</figcaption></figure>
+<figure><img src="img/03_working.png" width="720" height="405" alt="На донгле одна работающая сессия и список последних действий"><figcaption>В остальное время видны последние действия.</figcaption></figure>
+</div>
+<h2>Установка</h2>
+<ol>
+<li>Откройте эту страницу в Chrome или Edge на компьютере.</li>
+<li>Подключите Waveshare ESP32-C6-GEEK.</li>
+<li>Нажмите кнопку и выберите порт платы.</li>
+<li>Обновляетесь? Не включайте «Erase device», чтобы сохранить настройки и сопряжение.</li>
+</ol>
+<esp-web-install-button manifest="firmware/manifest.json">
+<button slot="activate">Установить прошивку <span id="version"></span></button>
+<p slot="unsupported">Этот браузер не умеет работать с USB-устройствами. Откройте страницу в Chrome или Edge на компьютере.</p>
+<p slot="not-allowed">Для доступа к USB страница должна открываться по https.</p>
+</esp-web-install-button>
+<p class="dim">Плата не подключается? Выньте её, зажмите кнопку BOOT, вставьте, отпустите кнопку и попробуйте снова. Если после установки экран тёмный, переподключите плату. Текущая прошивка платы будет заменена.</p>
+<h2>Подключение к Claude</h2>
+<ol>
+<li>В приложении Claude выберите <b>Help → Troubleshooting → Enable Developer Mode</b>.</li>
+<li>Откройте <b>Developer → Open Hardware Buddy…</b>, нажмите <b>Connect</b> и выберите <b>Claude-XXXX</b>.</li>
+<li>Введите код из 6 цифр с экрана донгла.</li>
+</ol>
+<h2>Кнопка BOOT</h2>
+<ul>
+<li><b>Claude спрашивает:</b> коротко — разрешить один раз, удержать — отказать.</li>
+<li><b>В остальное время:</b> коротко — следующий экран, удержать — меню.</li>
+</ul>
+<p class="dim">Приложение Claude присылает только короткие запросы, которые видны на донгле целиком. Для правок файлов и длинных команд донгл попросит ответить на компьютере.</p>
+<p class="dim">Неофициальный проект сообщества. Anthropic и Waveshare к нему отношения не имеют.</p>
+</body>
+</html>

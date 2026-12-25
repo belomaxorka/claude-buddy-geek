@@ -1,0 +1,39 @@
+name: install page
+
+# Publishes web/ with the firmware from the latest release, so the page can
+# change without a new firmware version.
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "docs/**", ".github/workflows/pages.yml"]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Add the released firmware and screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -D web/firmware -p '*.bin' -p manifest.json
+          rm -f web/firmware/claude-buddy-geek-*.bin
+          mkdir -p web/img && cp docs/*.png web/img/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v5
