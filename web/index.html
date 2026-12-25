@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Claude Buddy on ESP32-C6-GEEK</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 17px/1.55 system-ui, sans-serif; max-width: 38rem; margin: 0 auto; padding: 2.5rem 16px; }
+  h1 { font-size: 1.7rem; line-height: 1.2; }
+  li { margin: .35rem 0; }
+  button { font: inherit; font-weight: 600; padding: .7rem 1.3rem; border: 0; border-radius: 8px; background: #b8492a; color: #fff; cursor: pointer; }
+  button:focus-visible { outline: 3px solid; outline-offset: 2px; }
+  .small { font-size: .9rem; opacity: .8; }
+</style>
+</head>
+<body>
+<h1>Claude Buddy for ESP32-C6-GEEK</h1>
+<p>Installs the firmware on a Waveshare ESP32-C6-GEEK over USB. Use Chrome or Edge on a computer.</p>
+<ol>
+  <li>Plug the board into USB.</li>
+  <li>Press the button and pick the board's serial port.</li>
+  <li>For an update, leave “Erase device” off to keep your settings and pairing.</li>
+</ol>
+<esp-web-install-button manifest="firmware/manifest.json">
+  <button slot="activate">Install firmware</button>
+  <p slot="unsupported">This browser can't talk to USB serial devices. Open this page in Chrome or Edge on a computer.</p>
+  <p slot="not-allowed">USB access needs a secure (https) page.</p>
+</esp-web-install-button>
+<h2>If the board does not connect</h2>
+<p>Unplug it, hold the BOOT button, plug it in, release the button and try again. After installing, replug the board.</p>
+<p>Pairing, controls and source code: <a href="https://github.com/belomaxorka/claude-buddy-geek">GitHub</a>.</p>
+<p class="small">Unofficial community project, not made or endorsed by Anthropic or Waveshare. This replaces the firmware that is on the board now.</p>
+</body>
+</html>

@@ -1,0 +1,99 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CORE: esp32:esp32@4.0.0
+  FQBN: esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB
+  ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+  ARDUINO_NETWORK_CONNECTION_TIMEOUT: 1200s
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag matches the firmware version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: grep -qF "BUDDY_VERSION \"${GITHUB_REF_NAME#v}\"" firmware/src/version.h
+
+      # The ESP32 package unpacks to about 10 GB.
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: "1.6.1"
+
+      - name: Install the ESP32 package and libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install "$CORE"
+          rm -rf "$(arduino-cli config get directories.downloads)"
+          arduino-cli lib install "GFX Library for Arduino@1.7.0" "U8g2@2.36.19" "ArduinoJson@7.4.3" "AnimatedGIF@2.2.0"
+
+      - name: Build
+        run: |
+          arduino-cli compile -b "$FQBN" --output-dir build/release firmware
+          cp "$(arduino-cli config get directories.data)/packages/esp32/hardware/esp32/${CORE#*@}/tools/partitions/boot_app0.bin" build/release/
+          python3 tools/package.py build/release dist
+
+      - name: Release build has no test commands
+        run: "! grep -aq TEST- dist/firmware.bin"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: dist
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.bin dist/SHA256SUMS --verify-tag --generate-notes
+
+  # Browser installer. Needs Settings > Pages > Source: GitHub Actions.
+  installer:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+          path: web/firmware
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v5
